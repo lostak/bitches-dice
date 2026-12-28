@@ -1,0 +1,20 @@
+{
+  "name": "bitches-dice",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test test/rules.test.mjs",
+    "build": "node build.mjs",
+    "fair": "node test/fair.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource/shrikhand": "^6.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "private": "true"
+}

@@ -1,0 +1,6 @@
+node_modules
+www
+build
+dist
+*.keystore
+keystore-password.txt
