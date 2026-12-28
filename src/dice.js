@@ -2,7 +2,7 @@
 // Plain numbers only (no three.js, no browser), so the same code draws the dice, rolls them and is tested in Node.
 
 export const KINDS = {
-  d4: { sides: 4, name: '4-sided', inr: 0.27, round: 0.045 },
+  d4: { sides: 4, name: '4-sided', inr: 0.31, round: 0.05 },
   d6: { sides: 6, name: '6-sided', inr: 0.5, round: 0.11 },
   bitch: { sides: 6, name: 'Bitches die', inr: 0.55, round: 0.13 },
   d8: { sides: 8, name: '8-sided', inr: 0.47, round: 0.06 },

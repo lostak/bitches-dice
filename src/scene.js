@@ -32,7 +32,7 @@ function atlas(kind, aniso) {
       else if (kind === 'd4') for (const x of f.idx) { // by each corner the number that corner stands for
         const r = [0, 1, 2].map(k => D.verts[x][k] - f.c[k]), right = [f.up[1] * f.n[2] - f.up[2] * f.n[1], f.up[2] * f.n[0] - f.up[0] * f.n[2], f.up[0] * f.n[1] - f.up[1] * f.n[0]]
         g.save(); g.rotate(Math.atan2(r[0] * right[0] + r[1] * right[1] + r[2] * right[2], r[0] * f.up[0] + r[1] * f.up[1] + r[2] * f.up[2]))
-        word(String(x + 1), unit * 0.36, -unit * 0.29); g.restore()
+        word(String(x + 1), unit * 0.5, -unit * 0.32); g.restore()
       } else word(String(f.value), unit * { d8: 0.62, d10: 0.5, d12: 0.56, d20: 0.36 }[kind], { d8: unit * 0.06, d10: unit * 0.06, d12: 0, d20: unit * 0.02 }[kind])
       g.restore()
     })
