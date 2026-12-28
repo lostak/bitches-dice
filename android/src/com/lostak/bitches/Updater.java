@@ -80,7 +80,7 @@ public class Updater {
 
     void banner() {
         if (!canInstall()) {
-            a.showBanner("Tap to turn on automatic updates, then switch on \"Allow from this source\".", new View.OnClickListener() { @Override public void onClick(View v) {
+            a.showBanner("Tap to turn on automatic updates, then switch on \u201cAllow from this source\u201d.", new View.OnClickListener() { @Override public void onClick(View v) {
                 try {
                     a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
                 } catch (Exception e) { Log.w(TAG, "settings: " + e); }
