@@ -20,6 +20,7 @@ const { chromium } = require('playwright'), assert = require('assert')
       if (roll % 2) { // flick the dice with a finger
         await p.mouse.move(200, 560); await p.mouse.down(); await p.mouse.move(200, 480, { steps: 3 }); await p.evaluate(() => run(0.5)); await p.mouse.move(230, 300, { steps: 4 }); await p.mouse.up()
       } else { const r = p.locator('#roll'), x = await r.boundingBox(); await p.mouse.move(x.x + 50, x.y + 20); await p.mouse.down(); await p.evaluate(() => run(0.5)); await p.mouse.up() }
+      assert.equal(await p.locator('#names button').count(), 0) // no buttons for dice in the air
       const n = await p.evaluate(() => { run(20, () => __app.phase === 'choose'); run(1); return [__app.phase, __app.g.turn.live.length] }); assert.equal(n[0], 'choose')
       // what the picture shows is what the game counts
       assert.ok(await p.evaluate(() => __app.g.turn.live.every(d => __app.table.results()[d.id] === d.value)))

@@ -254,7 +254,7 @@ function show() {
   else if (!G.fresh(g).length) { roll.textContent = 'Roll'; roll.disabled = true; hint.textContent = 'Tap the dice you want to keep, at least one.' }
   else { roll.textContent = left === 1 ? 'Roll the last die' : `Roll the other ${left}`; hint.textContent = 'Keep more, or roll. Tap a die on the shelf to put it back.' }
   if (phase === 'choose' && tops.length) { $('tops').hidden = false; $('tops').textContent = tops.length === 1 ? 'Keep the bitch' : tops.length === 2 ? 'Keep both bitches' : `Keep all ${tops.length} bitches` }
-  if (!running) labels()
+  if (!running || phase !== 'choose') labels() // dice in the air have no buttons
 }
 /** The dice as buttons for screen readers and keyboards, each over its die. */
 function labels() {
