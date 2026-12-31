@@ -1,7 +1,8 @@
 // Three phones, two of them with one player and one with two, play a whole game by the real buttons over a stand-in relay:
 // the same dice, numbers and points everywhere, a line that breaks, an app that is closed, a player who leaves.
+// WEBKIT=1: the third phone is Safari's engine, as on an iPhone.
 // node test/phones.cjs [folder for pictures]     needs test/serve.mjs and test/relay.mjs running
-const { chromium } = require('playwright'), assert = require('assert'), out = process.argv[2] || '/tmp', SIDES = { d4: 4, d6: 6, bitch: 6, d8: 8, d10: 10, d12: 12, d20: 20 }, errs = []
+const { chromium, webkit } = require('playwright'), assert = require('assert'), out = process.argv[2] || '/tmp', SIDES = { d4: 4, d6: 6, bitch: 6, d8: 8, d10: 10, d12: 12, d20: 20 }, errs = []
 ;(async () => {
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
   const open = async (name, ctx) => {
@@ -21,7 +22,7 @@ const { chromium } = require('playwright'), assert = require('assert'), out = pr
   await A.fill('[data-n="0"]', 'Alex'); await shot(A, 'join'); await A.locator('[data-do=host]').click(); await until(A, () => __app.room.up); const code = await T(A, '.code'); assert.match(code, /^[B-Z]{5}$/); assert.ok(await A.locator('[data-do=begin]').isDisabled())
   await B.locator('#several').click(); await B.fill('[data-n="0"]', 'Bea <b>'); await B.locator('[data-do=moreName]').click(); await B.fill('[data-n="1"]', 'Ben'); await B.fill('#code', 'abc'); await B.locator('[data-do=join]').click(); assert.ok(await B.locator('.bad').isVisible())
   await B.fill('#code', code.toLowerCase()); await B.locator('[data-do=join]').click(); await until(B, () => __app.open && __app.open.name === 'lobby')
-  const ctx = await b.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true }), C0 = await ctx.newPage(); await C0.close(); let C = await open('C', ctx); await C.evaluate(c => { location.hash = c }, code); await until(C, () => __app.open && __app.open.name === 'join'); assert.equal(await C.inputValue('#code'), code); await C.fill('[data-n="0"]', 'Cy'); await C.locator('[data-do=join]').click()
+  const ctx = await (process.env.WEBKIT ? await webkit.launch() : b).newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true }), C0 = await ctx.newPage(); await C0.close(); let C = await open('C', ctx); await C.evaluate(c => { location.hash = c }, code); await until(C, () => __app.open && __app.open.name === 'join'); assert.equal(await C.inputValue('#code'), code); await C.fill('[data-n="0"]', 'Cy'); await C.locator('[data-do=join]').click()
   await until(A, () => __app.room.S.phones.length === 3); await synced([A, B, C]); assert.match(await T(A, '[data-do=begin]'), /Play with 4/); assert.equal(await C.locator('[data-do=begin]').count(), 0)
   // the first phone picks the dice, the third changes its name; the others see it
   await A.locator('[data-do=edit]').click(); await A.locator('#presets button', { hasText: 'Quick 8' }).click(); await A.locator('#toRoom').click(); await C.locator('[data-do=edit]').click(); assert.ok(!await C.locator('#kinds').isVisible()); await C.fill('[data-i="0"]', 'Cyd'); await C.locator('#toRoom').click()
@@ -74,5 +75,5 @@ const { chromium } = require('playwright'), assert = require('assert'), out = pr
   C = await open('C', ctx); await until(C, () => __app.open && __app.open.name === 'over'); await synced([B, C]); await C.locator('[data-do=quit]').click(); assert.ok(await C.locator('#several').isVisible()); assert.equal(await C.evaluate(() => __app.me.room), null)
   // a code nobody has
   await C.locator('#several').click(); await C.fill('#code', code === 'BBBBB' ? 'CCCCC' : 'BBBBB'); await C.locator('[data-do=join]').click(); await until(C, () => /No room/.test(document.getElementById('card').innerText), null, 15000); await shot(C, 'noroom')
-  assert.deepEqual(errs, []); console.log('PHONES OK'); await b.close()
+  assert.deepEqual(errs, []); console.log('PHONES OK'); process.exit(0)
 })().catch(e => { console.log('FAILED', e.stack, errs.slice(0, 5)); process.exit(1) })
