@@ -43,13 +43,13 @@ const nameOf = (names, i) => names[i].trim() || `Player ${i + 1}`
 let running = false, last = 0, debt = 0, moves = [], slow = 0, frames = 0
 function wake() { if (!running) { running = true; last = 0; requestAnimationFrame(loop) } }
 function loop(now) {
-  const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60
+  const gone = last ? (now - last) / 1000 : 1 / 60, dt = Math.min(0.05, gone)
   if (last) judgeSpeed(now - last)
   last = now
-  if (advance(dt)) requestAnimationFrame(loop); else { running = false; labels() }
+  if (advance(dt, Math.min(1, gone))) requestAnimationFrame(loop); else { running = false; labels() }
 }
-/** One picture further; true while there is more to come. */
-function advance(dt) {
+/** One picture further; true while there is more to come. A film keeps up with the clock (`gone`) on a slow phone too, so nobody waits for it. */
+function advance(dt, gone = dt) {
   let busy = false
   if (table.rolling) {
     debt = Math.min(debt + dt, STEP * 7)
@@ -65,7 +65,7 @@ function advance(dt) {
     busy = true
   }
   if (film) {
-    film.play(dt, (id, p, q) => { const o = scene.dice.get(id); if (!o) return; if (moves.length) moves = moves.filter(m => m.o !== o); o.p = p; o.q = q; o.scale = 1 }, (what, s, size, x) => { S.hit(what, s * 0.8, size, x) })
+    film.play(gone, (id, p, q) => { const o = scene.dice.get(id); if (!o) return; if (moves.length) moves = moves.filter(m => m.o !== o); o.p = p; o.q = q; o.scale = 1 }, (what, s, size, x) => { S.hit(what, s * 0.8, size, x) })
     if (film.done || film.idle > (waiting ? 2.5 : 9)) { const broken = !film.done; film = null; mirror(broken) }
     busy = true
   }

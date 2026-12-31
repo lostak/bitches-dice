@@ -31,6 +31,12 @@ test('the film of a real roll shows the same tumble, knocks and numbers on anoth
   }
 })
 
+test('a slow phone, three pictures a second, still sees the end on time', () => {
+  const ids = ['a'], f = new Film(ids), cam = new Camera(ids, 0.25, m => f.add(m)), table = { dice: new Map([['a', 1]]), x: 0, pose: () => ({ p: [table.x, 1, 0], q: [0, 0, 0, 1] }) }
+  for (let i = 0; i < 480; i++) { table.x = i / 100; cam.step(table) } cam.end(table); let t = 0, x = 0; while (!f.done && t < 60) { f.play(1 / 3, (_, p) => { x = p[0] }, () => {}); t += 1 / 3 }
+  assert.ok(t < 5, `${t} s for a roll of 4 s`); assert.ok(Math.abs(x - 4.79) < 0.002)
+})
+
 test('a lost piece or a line that breaks off does not hang the film', () => {
   const ids = G.pile(G.CLASSIC).map(d => d.id), f = new Film(ids), u = b => Buffer.from(b).toString('base64'); f.add({ i: 0, d: u([0, 0, 0, 0]), h: '' }); for (let i = 0; i < 100; i++) f.play(1 / 30, () => {}, () => {}); assert.ok(f.idle > 2 && !f.done)
   f.add({ i: 3, d: u([0, 0]), h: u([0, 1, 9]), end: true }); f.add({ i: 1, d: u([1, 0]), h: '' }); for (let i = 0; i < 100; i++) f.play(1 / 30, () => {}, () => {}); assert.ok(f.done)
