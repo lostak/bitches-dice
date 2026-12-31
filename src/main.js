@@ -290,9 +290,10 @@ function labels() {
   list.forEach((d, i) => { const b = box.children[i], s = scene.screen(scene.dice.get(d.id).p); b.dataset.id = d.id; b.setAttribute('aria-label', `${KINDS[d.kind].name}${d.kind === 'bitch' ? '' : ' die'} showing ${d.value}${G.isTop(d) ? ', a bitch' : ''}`); b.setAttribute('aria-pressed', d.keep); b.setAttribute('aria-disabled', !mine()); b.style.left = s.x + 'px'; b.style.top = s.y + 'px' })
 }
 
-// ---- cards over the table
-function card(html, name, close, again) { $('card').classList.toggle('still', !!again); $('card').innerHTML = html; $('veil').hidden = false; $('card').scrollTop = 0; open = { name, close }; const b = $('card').querySelector('.main'); if (b) b.focus({ preventScroll: true }) }
-function shut() { $('veil').hidden = true; $('card').innerHTML = ''; open = null; if (mode === 'play') show() }
+// ---- cards over the table; what is under one can't be reached, by a screen reader either
+function veil(on) { $('veil').hidden = !on; for (const x of ['setup', 'hud', 'bar', 'names']) $(x).inert = on }
+function card(html, name, close, again) { $('card').classList.toggle('still', !!again); $('card').innerHTML = html; veil(true); $('card').scrollTop = 0; open = { name, close }; const b = $('card').querySelector('.main'); if (b) b.focus({ preventScroll: true }) }
+function shut() { veil(false); $('card').innerHTML = ''; open = null; if (mode === 'play') show() }
 const board = (list, now) => {
   const turns = g.rows.filter(r => !r.off), offs = g.rows.filter(r => r.off), wideRows = turns.length > 1 && turns.length <= 4
   return `<table><thead><tr><th></th><th>Player</th>${wideRows ? turns.map((_, k) => `<th>R${k + 1}</th>`).join('') : ''}${offs.length ? '<th>Roll-off</th>' : ''}<th>${turns.length > 1 ? 'Total' : 'Score'}</th></tr></thead><tbody>${list.map(s => {
@@ -348,7 +349,7 @@ const apply = () => { S.on.sound = me.sound; S.on.buzz = me.buzz }
 
 function play(names, dice, rounds) { g = me.game = G.newGame(names.map((n, i) => nameOf(names, i)), dice, rounds); me.lay = null; save(); toTable(false) }
 function toTable(jump) {
-  mode = 'play'; open = null; $('veil').hidden = true; phase = g.turn.live ? 'choose' : 'ready'; show(); frame(); look(phase === 'choose' ? FLATLY : ANGLE)
+  mode = 'play'; open = null; veil(false); phase = g.turn.live ? 'choose' : 'ready'; show(); frame(); look(phase === 'choose' ? FLATLY : ANGLE)
   tableFor(jump); show(); frame()
 }
 function leave() { if (g && g.over) { g = me.game = null; me.lay = null } save(); shut(); setup() }
@@ -456,7 +457,7 @@ function edit() { if (room.chair() === me.phone) { me.dice = { ...room.S.dice };
 // the table on this phone follows the game
 function arrived() {
   if (room.S.on === 'play') editing = false
-  if (room.S.on === 'lobby') { film = null; waiting = false; if (mode === 'play') { g = null; $('veil').hidden = true; open = null; setup() } if (editing) foot(); else lobby(); return }
+  if (room.S.on === 'lobby') { film = null; waiting = false; if (mode === 'play') { g = null; veil(false); open = null; setup() } if (editing) foot(); else lobby(); return }
   mirror()
 }
 function mirror(broken) {
