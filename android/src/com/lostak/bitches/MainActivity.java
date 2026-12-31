@@ -2,6 +2,7 @@ package com.lostak.bitches;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Insets;
@@ -47,6 +48,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (saved == null) code = codeIn(getIntent());
         // the phone goes around the table: it must not fall asleep while somebody thinks
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout root = new LinearLayout(this);
@@ -84,6 +86,19 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Phone(this), "BitchesApp");
         updater = new Updater(this);
         web.loadUrl("https://" + HOST + "/index.html");
+    }
+
+    // a room's code from the web page (bitches://join/KTRWP); only five plain letters ever reach the page
+    volatile String code = "";
+    static String codeIn(Intent i) {
+        android.net.Uri u = i == null ? null : i.getData();
+        String c = u == null || !"bitches".equals(u.getScheme()) ? null : u.getLastPathSegment();
+        return c != null && c.matches("[A-Za-z]{5}") ? c.toUpperCase(java.util.Locale.ROOT) : "";
+    }
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String c = codeIn(i);
+        if (c.length() > 0) web.evaluateJavascript("window.appJoin&&appJoin('" + c + "')", null);
     }
 
     // bigger letters chosen while the app is open: the page asks for the new size as it starts again, with the game kept
@@ -191,6 +206,18 @@ public class MainActivity extends Activity {
             if (motor == null || !motor.hasVibrator()) return;
             int s = motor.hasAmplitudeControl() ? Math.max(1, Math.min(255, strength)) : VibrationEffect.DEFAULT_AMPLITUDE;
             motor.vibrate(VibrationEffect.createOneShot(Math.max(1, Math.min(200, ms)), s));
+        }
+
+        /** The code this app was opened with, once. */
+        @JavascriptInterface public String joinCode() { String c = app.code; app.code = ""; return c; }
+
+        @JavascriptInterface public void share(final String text) {
+            app.runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+                    app.startActivity(Intent.createChooser(i, null));
+                }
+            });
         }
 
         @JavascriptInterface public float fontScale() { return app.scale = app.getResources().getConfiguration().fontScale; }

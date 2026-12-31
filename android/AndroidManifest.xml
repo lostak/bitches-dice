@@ -15,6 +15,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- "Open it there" on the web page: bitches://join/KTRWP -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bitches" android:host="join" />
+            </intent-filter>
         </activity>
         <receiver android:name=".UpdateReceiver" android:exported="false" />
         <meta-data android:name="bitches.update_url" android:value="https://raw.githubusercontent.com/lostak/powder-report/main/bitches-dice/version.json" />

@@ -101,6 +101,32 @@ h2 { font: 400 1.35rem/1.2 Shrikhand; margin-bottom: .6rem }
 .switch[aria-checked=true] i { background: var(--hot) } .switch[aria-checked=true] i::after { transform: translateX(1.3rem) }
 .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .4rem; margin: .8rem 0 .4rem }
 .seg button { min-height: 2.9rem; border-radius: .9rem; background: #ffffff14; font-weight: 600; padding: .3rem .6rem } .seg button[aria-pressed=true] { background: var(--cream); color: var(--ink) }
+
+/* several phones */
+#several { flex: 0 1 auto; margin-right: .7rem }
+#setup.guest section:not(:has(#players)) { display: none }
+#react { display: flex; gap: .6rem; justify-content: center }
+#react button { width: 3.4rem; height: 3.4rem; border-radius: 50%; background: #ffffff1c; font-size: 1.6rem; line-height: 1; transition: transform .1s }
+#react button:active { transform: scale(.86); background: #ffffff38 }
+#bubbles { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
+.bubble { position: absolute; bottom: 24%; font-size: 2.6rem; line-height: 1; text-align: center; animation: float 2.3s ease-out forwards }
+.bubble small { display: block; margin-top: .3rem; font-size: .9rem; font-weight: 700; text-shadow: 0 1px 4px #000 }
+@keyframes float { 0% { opacity: 0; transform: translateY(1.5rem) scale(.5) } 12% { opacity: 1; transform: translateY(0) scale(1.1) } 70% { opacity: 1 } 100% { opacity: 0; transform: translateY(-38vh) scale(1) } }
+.card.still { animation: none }
+.card h2 { margin: 1.4rem 0 .3rem }
+.code { letter-spacing: .08em; color: var(--gold); white-space: nowrap }
+.qr { display: block; width: min(13rem, 62%); margin: 1rem auto .2rem; border-radius: 1rem; overflow: hidden }
+.card .mid { text-align: center; text-wrap: balance } button.mid { display: block; width: 100%; margin-top: .4rem }
+.fields li, .people li { display: flex; align-items: center; gap: .7rem; border-bottom: 1px solid #ffffff1a; margin: 0 }
+.fields input, .codeRow input { flex: 1; min-width: 0; height: 3.1rem; border: 0; background: none; font-size: 1.1rem; font-weight: 600; user-select: text; -webkit-user-select: text; border-radius: .3rem }
+.fields input::placeholder, .codeRow input::placeholder { color: #b98a99; font-weight: 400; letter-spacing: 0 }
+.x { width: 2.9rem; height: 2.9rem; font-size: 1.5rem; color: var(--soft); flex: none }
+.people li { min-height: 3rem; font-weight: 600 } .people b { display: flex; align-items: baseline; gap: .5rem; font-weight: 600; padding: .2rem 0 } .stick { position: sticky; bottom: .5rem; z-index: 1 }
+.people span { flex: 1; min-width: 0; overflow-wrap: anywhere } .people small { color: var(--soft); font-weight: 400 } .people .off span { opacity: .5 }
+.card .or { text-align: center; margin: 1rem 0 .6rem }
+.codeRow { display: flex; gap: .7rem; flex-wrap: wrap } .codeRow input { flex: 1 1 7rem; height: 3.7rem; padding: 0 1rem; border-radius: 1.1rem; background: #0000003d; text-transform: uppercase; letter-spacing: .12em; font-size: 1.3rem } .card .codeRow button { flex: 0 1 8rem; width: auto; margin: 0; min-height: 3.7rem }
+.card .bad { color: #ffb3a1; font-weight: 600 } .card .small { font-size: .95rem; margin-top: 1rem } .card a { color: var(--gold) }
+
 #fail { position: absolute; inset: 0; display: grid; place-items: center; padding: 2rem; text-align: center; background: var(--night) } #fail[hidden] { display: none }
 
 @media (orientation: landscape) and (max-height: 620px), (min-width: 1000px) {
@@ -108,4 +134,4 @@ h2 { font: 400 1.35rem/1.2 Shrikhand; margin-bottom: .6rem }
   #hud { width: 32%; bottom: 0; align-content: flex-start; flex-wrap: wrap; right: auto; background: linear-gradient(90deg, #12060dd9, #12060d00) } #hud .who { flex-basis: 100% } #hud .sum { text-align: left; flex: 1 }
   #bar { left: auto; width: 34%; top: 0; justify-content: flex-end; background: linear-gradient(270deg, #12060dd9, #12060d00) }
 }
-@media (prefers-reduced-motion: reduce) { .card { animation: none } #pop.go { animation-timing-function: linear } }
+@media (prefers-reduced-motion: reduce) { .card { animation: none } .bubble { animation: fade 2.3s } @keyframes fade { 0%, 100% { opacity: 0 } 20%, 80% { opacity: 1 } } #pop.go { animation-timing-function: linear } }

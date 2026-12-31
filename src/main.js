@@ -4,6 +4,10 @@ import { KINDS, ORDER, die, read, showing, randomTurn, rotate } from './dice.js'
 import { Table, TRAY, STEP, ready } from './physics.js'
 import { Scene, SHELF, looks } from './scene.js'
 import * as S from './sound.js'
+import { Room, REACTIONS, makeCode, readCode } from './room.js'
+import { Camera, Film, pieceLength } from './reel.js'
+import { Relay } from './net.js'
+import qrcode from 'qrcode-generator'
 
 const $ = id => document.getElementById(id), native = window.BitchesApp
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -12,7 +16,7 @@ const COLORS = ['#ff4f7b', '#ffc257', '#2fd0c0', '#8f7bff', '#ff8a3d', '#7fd353'
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // ---- what is remembered
-const fresh = () => ({ v: 1, names: ['', ''], dice: { ...G.CLASSIC }, rounds: 1, mode: 'low', sound: true, buzz: true, shake: true, seenHow: false, game: null, lay: null, records: {} })
+const fresh = () => ({ v: 1, names: ['', ''], dice: { ...G.CLASSIC }, rounds: 1, mode: 'low', sound: true, buzz: true, shake: true, seenHow: false, game: null, lay: null, records: {}, phone: '', room: null })
 let me = fresh()
 function load() {
   let t = ''
@@ -20,10 +24,18 @@ function load() {
   try { const o = t && JSON.parse(t); if (o && o.v === 1) me = { ...fresh(), ...o } } catch { /* damaged: start over */ }
   me.dice = G.cleanDice(me.dice); me.names = (Array.isArray(me.names) ? me.names : ['', '']).slice(0, G.MAX_PLAYERS).map(n => String(n).slice(0, 24)); if (!me.names.length) me.names = ['']
   me.rounds = Math.max(1, Math.min(G.MAX_ROUNDS, me.rounds | 0)); if (me.mode !== 'high') me.mode = 'low'
+  if (!/^[a-z0-9]{10}$/.test(me.phone)) me.phone = newId()
 }
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), x => (x % 36).toString(36)).join('')
 function save() { const t = JSON.stringify(me); try { native && native.save ? native.save(t) : localStorage.setItem('bitches.v1', t) } catch { /* full or private */ } }
 
 let scene, table, g = null, mode = 'setup', phase = 'ready', scaleAll = 1, open = null
+let room = null, film = null, camera = null, waiting = false, at = '', noted = 0, shownGame = -1 // several phones: see the end of this file
+/** May this phone touch the dice right now? */
+const mine = () => !room || room.mine()
+const getLay = () => (room ? room.S.lay : me.lay)
+/** Keeps a change to the game, and tells the other phones. */
+function commit(lay) { if (lay !== undefined) { if (room) room.S.lay = lay; else me.lay = lay } if (room) room.change(); else save() }
 const color = i => COLORS[i % COLORS.length]
 const nameOf = (names, i) => names[i].trim() || `Player ${i + 1}`
 
@@ -45,10 +57,16 @@ function advance(dt) {
       for (const o of scene.dice.values()) if (table.dice.has(o.id)) { o.a = o.b || table.pose(o.id) }
       if (table.hand) hand(STEP)
       table.step(); debt -= STEP
+      if (camera) camera.step(table)
       for (const o of scene.dice.values()) if (table.dice.has(o.id)) o.b = table.pose(o.id)
     }
     const k = Math.min(1, debt / STEP)
     for (const o of scene.dice.values()) if (table.dice.has(o.id) && o.b) { const { a, b } = o; for (let i = 0; i < 3; i++) o.p[i] = a.p[i] + (b.p[i] - a.p[i]) * k; o.q = nlerp(a.q, b.q, k); if (!table.rolling) { o.p = b.p.slice(); o.q = b.q.slice() } }
+    busy = true
+  }
+  if (film) {
+    film.play(dt, (id, p, q) => { const o = scene.dice.get(id); if (!o) return; if (moves.length) moves = moves.filter(m => m.o !== o); o.p = p; o.q = q; o.scale = 1 }, (what, s, size, x) => { S.hit(what, s * 0.8, size, x) })
+    if (film.done || film.idle > (waiting ? 2.5 : 9)) { const broken = !film.done; film = null; mirror(broken) }
     busy = true
   }
   moves = moves.filter(m => {
@@ -127,7 +145,7 @@ function tableFor(jump) { // the start of a turn, or a saved game opened again
   for (const id of [...scene.dice.keys()]) if (!here.has(id)) scene.removeDie(id)
   all.forEach(d => { d.size *= k; const o = scene.dice.get(d.id); if (!o) scene.addDie(d, [0, -5, 0], [0, 0, 0, 1]); else { o.size = d.size; o.tint = d.tint } })
   scene.shelf(all.length)
-  const live = g.turn && g.turn.live, lay = me.lay || {}
+  const live = g.turn && g.turn.live, lay = getLay() || {}
   const loose = G.left(g).map(d => d.id), on = live ? live.map(d => d.id) : loose
   spread(all.filter(d => on.includes(d.id))).forEach(({ d, p, q }, i) => {
     const o = scene.dice.get(d.id); o.glowTo = o.dimTo = 0; o.shelf = undefined
@@ -142,14 +160,14 @@ function tableFor(jump) { // the start of a turn, or a saved game opened again
 // ---- the throw
 let grip = null // { by: 'button' | 'finger' | 'shake', t, at, shake }
 function pickUp(by) {
-  if (mode !== 'play' || open || phase === 'hand' || phase === 'rolling') return false
+  if (mode !== 'play' || open || phase === 'hand' || phase === 'rolling' || !mine()) return false
   if (!G.canRoll(g)) { if (!G.canFinish(g)) nudge(); return false }
   S.wake()
   const ids = G.scoop(g)
   moves.forEach(m => { m.o.p = m.p1.slice(); m.o.q = m.q1.slice(); m.o.scale = m.s1 }); moves = []
   table.clear(); shelve()
   for (const id of ids) { const o = scene.dice.get(id); o.glowTo = o.dimTo = 0; o.scale = 1; o.a = o.b = null; o.shelf = undefined; table.add(id, o.kind, o.size, o.rest ? o.rest.p : o.p, o.q) }
-  me.lay = null; save()
+  commit(null); if (room) room.flush(true); shoot()
   table.scoop(); debt = 0; phase = 'hand'; grip = { by, t: 0, at: null, shake: by === 'finger' ? 0.15 : 0.6, mixed: false, go: false, v: null }
   look(ANGLE); show(); wake()
   return true
@@ -165,19 +183,25 @@ function hand(dt) {
 function letGo(v) { if (phase === 'hand' && grip) { grip.go = true; grip.v = v || null } }
 
 function settled(values) {
-  phase = 'choose'; G.land(g, values)
-  me.lay = {}
-  for (const d of g.turn.live) { const o = scene.dice.get(d.id), b = table.pose(d.id); o.rest = { p: b.p, q: b.q }; o.glowTo = G.isTop(d) ? 1 : 0; me.lay[d.id] = { p: b.p.map(x => +x.toFixed(3)), q: b.q.map(x => +x.toFixed(5)) } }
+  phase = 'choose'; if (camera) { camera.end(table); camera = null }
+  G.land(g, values); const lay = {}
+  for (const d of g.turn.live) { const o = scene.dice.get(d.id), b = table.pose(d.id); o.rest = { p: b.p, q: b.q }; o.glowTo = G.isTop(d) ? 1 : 0; lay[d.id] = { p: b.p.map(x => +x.toFixed(3)), q: b.q.map(x => +x.toFixed(5)) } }
   const tops = g.turn.live.filter(G.isTop)
-  if (g.turn.live.length === 1) keep(g.turn.live[0].id, true) // the last one has to stay whatever it shows
+  if (g.turn.live.length === 1) { if (room) room.S.lay = lay; else me.lay = lay; keep(g.turn.live[0].id, true) } // the last one has to stay whatever it shows
+  cheer(tops); look(FLATLY); commit(lay); if (room) room.flush(true); show()
+}
+function cheer(tops) {
   if (tops.length) { pop(tops.length === 1 ? 'Bitch!' : `${tops.length} bitches!`); S.chime(tops.length); S.buzz(0.8, 30); if (!calm) tops.forEach(d => scene.burst(scene.dice.get(d.id).rest.p, 12)) }
-  look(FLATLY); save(); show()
 }
 function keep(id, on) {
-  if (phase !== 'choose' || !G.toggle(g, id, on)) return
-  S.wake(); const d = g.turn.live.find(x => x.id === id), o = scene.dice.get(id)
+  if (phase !== 'choose' || !mine() || !G.toggle(g, id, on)) return
+  S.wake(); moved(id)
+  shelve(); commit(); show(); wake()
+}
+/** A die on its way to the shelf, or back to where it lay. */
+function moved(id) {
+  const d = g.turn.live.find(x => x.id === id), o = scene.dice.get(id)
   if (d.keep) { S.put(); S.buzz(0.35, 8) } else { S.hit('felt', 0.4, 0.5, 0); o.shelf = undefined; o.glowTo = G.isTop(d) ? 1 : 0; fly(o, o.rest.p.slice(), o.rest.q.slice(), 1, 0.34, 1.8) }
-  shelve(); save(); show(); wake()
 }
 function nudge() { const b = $('hint'); b.animate && b.animate([{ transform: 'none' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(7px)' }, { transform: 'none' }], { duration: 220 }); S.buzz(0.5, 14) }
 function pop(t) { const p = $('pop'); p.textContent = t; p.classList.remove('go'); void p.offsetWidth; p.classList.add('go') }
@@ -209,11 +233,11 @@ function touches() {
   b.addEventListener('pointerdown', e => { if (b.disabled || !G.canRoll(g)) return; if (pickUp('button')) { down = true; b.classList.add('down'); try { b.setPointerCapture(e.pointerId) } catch { /* gone */ } } })
   const off = () => { if (down) { down = false; b.classList.remove('down'); letGo() } }
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, off)
-  b.addEventListener('click', e => { if (phase === 'choose' && G.canFinish(g)) return done(); if (e.detail === 0 && phase !== 'hand' && phase !== 'rolling' && pickUp('button')) letGo() }) // detail 0: keyboard or a screen reader
+  b.addEventListener('click', e => { if (!mine()) return void takeOver(); if (phase === 'choose' && G.canFinish(g)) return done(); if (e.detail === 0 && phase !== 'hand' && phase !== 'rolling' && pickUp('button')) letGo() }) // detail 0: keyboard or a screen reader
 }
 /** The die nearest to a finger, so small dice are easy to hit. */
 function tap(x, y) {
-  if (mode !== 'play' || open) return
+  if (mode !== 'play' || open || !mine()) return
   if (phase === 'ready') { if (y < scene.screen([0, 0, -TRAY.d / 2]).y) return; if (pickUp('tap')) letGo(); return }
   if (phase !== 'choose') return
   let best = null, near = 46
@@ -225,7 +249,7 @@ function tap(x, y) {
 function shaking() {
   let base = null, hot = [], quiet = 0
   addEventListener('devicemotion', e => {
-    const a = e.accelerationIncludingGravity; if (!a || a.x === null || !me.shake || mode !== 'play' || open) return
+    const a = e.accelerationIncludingGravity; if (!a || a.x === null || !me.shake || mode !== 'play' || open || !mine()) return
     const v = [a.x, a.y, a.z], now = performance.now(); if (!base) base = v
     base = base.map((x, i) => x + (v[i] - x) * 0.06); const m = Math.hypot(...v.map((x, i) => x - base[i]))
     if (phase === 'hand' && grip && grip.by === 'shake') { grip.shake = Math.min(1, Math.max(0.15, grip.shake * 0.9 + m / 22 * 0.1)); if (m > 5) quiet = now; else if (now - quiet > 260) letGo(); return }
@@ -244,9 +268,11 @@ function show() {
   const parts = []
   if (g.rows[g.r].off) parts.push('Roll-off'); else if (g.rounds > 1) parts.push(`Round ${g.r + 1} of ${g.rounds}`)
   if (beat) { const n = nameOf(g.names, beat.i); parts.push(me.mode === 'high' ? `Over ${G.most(g.dice) - beat.points} beats ${n}` : beat.points < 1 ? `${n} can’t be beaten` : `Under ${beat.points} beats ${n}`) }
+  if (room && !room.up) parts.unshift('No connection, trying again')
   $('sub').textContent = parts.join(' · '); $('sum').textContent = now; $('unit').textContent = unit(now)
   const roll = $('roll'), tops = (live || []).filter(d => !d.keep && G.isTop(d)), hint = $('hint')
-  roll.disabled = false; $('tops').hidden = true
+  roll.disabled = false; roll.hidden = false; $('tops').hidden = true; $('react').hidden = true
+  if (!mine()) { watchBar(i); if (!running || phase !== 'choose') labels(); return }
   if (phase === 'hand') { roll.textContent = 'Let go to throw'; hint.textContent = '' }
   else if (phase === 'rolling') { roll.textContent = 'Rolling'; roll.disabled = true; hint.textContent = '' }
   else if (!live) { roll.textContent = left === 1 ? 'Roll the last die' : `Roll all ${left}`; hint.textContent = me.shake && 'ontouchstart' in window ? 'Hold the button to rattle, flick the dice, or shake the phone.' : 'Hold the button to rattle, or flick the dice.'; if (g.turn.rolls) roll.textContent = left === 1 ? 'Roll the last die' : `Roll the other ${left}` }
@@ -258,14 +284,14 @@ function show() {
 }
 /** The dice as buttons for screen readers and keyboards, each over its die. */
 function labels() {
-  const box = $('names'), list = mode === 'play' && phase === 'choose' && g && g.turn && g.turn.live ? g.turn.live.filter(d => scene.dice.has(d.id)) : []
+  const box = $('names'), list = mode === 'play' && phase === 'choose' && !film && g && g.turn && g.turn.live ? g.turn.live.filter(d => scene.dice.has(d.id)) : []
   while (box.children.length > list.length) box.lastChild.remove()
   while (box.children.length < list.length) { const b = document.createElement('button'); b.addEventListener('click', () => keep(b.dataset.id)); box.append(b) }
-  list.forEach((d, i) => { const b = box.children[i], s = scene.screen(scene.dice.get(d.id).p); b.dataset.id = d.id; b.setAttribute('aria-label', `${KINDS[d.kind].name}${d.kind === 'bitch' ? '' : ' die'} showing ${d.value}${G.isTop(d) ? ', a bitch' : ''}`); b.setAttribute('aria-pressed', d.keep); b.style.left = s.x + 'px'; b.style.top = s.y + 'px' })
+  list.forEach((d, i) => { const b = box.children[i], s = scene.screen(scene.dice.get(d.id).p); b.dataset.id = d.id; b.setAttribute('aria-label', `${KINDS[d.kind].name}${d.kind === 'bitch' ? '' : ' die'} showing ${d.value}${G.isTop(d) ? ', a bitch' : ''}`); b.setAttribute('aria-pressed', d.keep); b.setAttribute('aria-disabled', !mine()); b.style.left = s.x + 'px'; b.style.top = s.y + 'px' })
 }
 
 // ---- cards over the table
-function card(html, name, close) { $('card').innerHTML = html; $('veil').hidden = false; $('card').scrollTop = 0; open = { name, close }; const b = $('card').querySelector('.main'); if (b) b.focus({ preventScroll: true }) }
+function card(html, name, close, again) { $('card').classList.toggle('still', !!again); $('card').innerHTML = html; $('veil').hidden = false; $('card').scrollTop = 0; open = { name, close }; const b = $('card').querySelector('.main'); if (b) b.focus({ preventScroll: true }) }
 function shut() { $('veil').hidden = true; $('card').innerHTML = ''; open = null; if (mode === 'play') show() }
 const board = (list, now) => {
   const turns = g.rows.filter(r => !r.off), offs = g.rows.filter(r => r.off), wideRows = turns.length > 1 && turns.length <= 4
@@ -280,21 +306,23 @@ const key = () => ORDER.map(k => g.dice[k]).join('.')
 function done() {
   const r = G.finish(g), n = nameOf(g.names, r.who), k = key(), old = me.records[k], record = !old || r.points < old.points
   if (record) { me.records[k] = { points: r.points, name: n }; const ks = Object.keys(me.records); if (ks.length > 60) delete me.records[ks[0]] }
-  me.lay = null; phase = 'ready'; save()
+  phase = 'ready'; if (room) noteOf(r); commit(null)
   const line = `${many(r.tops, 'bitch', 'bitches')} in ${many(r.rolls, 'roll')}.${old && record ? ' A new record with these dice!' : ''}`
-  if (r.over) return finale(line, r)
+  if (r.over) return finale(line)
   const next = G.current(g), again = next === r.who
   if (r.points === 0) { pop('Perfect!'); scene.burst([0, 2, 0], 80) }
-  card(`<h1>${esc(n)}</h1><div class="big">${G.shown(g, r.points, me.mode)}</div><p>${unit(r.points)}</p><p class="say">${line}</p>${g.names.length > 1 ? board(ranks(), r.who) : ''}<button class="main" data-do="next">${again ? 'Next round' : `Pass to ${esc(nameOf(g.names, next))}`}</button>`, 'next', nextTurn)
+  result(r, line, again ? 'Next round' : !room || room.mine() ? `Pass to ${esc(nameOf(g.names, next))}` : `Watch ${esc(nameOf(g.names, next))}`)
 }
-function nextTurn() { shut(); phase = 'ready'; look(ANGLE); tableFor(); show(); frame() }
+function result(r, line, go) { card(`<h1>${esc(nameOf(g.names, r.who))}</h1><div class="big">${G.shown(g, r.points, me.mode)}</div><p>${unit(r.points)}</p><p class="say">${line}</p>${g.names.length > 1 ? board(ranks(), r.who) : ''}<button class="main" data-do="next">${go}</button>`, 'next', nextTurn) }
+function nextTurn() { shut(); if (room) { at = ''; return mirror() } phase = 'ready'; look(ANGLE); tableFor(); show(); frame() }
 
-function finale(line) {
+function finale(line, quiet) {
+  if (room) at = spot()
   const w = G.winners(g), tie = w.length > 1, solo = g.names.length === 1, best = me.records[key()], tot = G.shown(g, G.total(g, w[0]), me.mode, g.rows.filter(r => !r.off).length)
-  S.fanfare(); S.buzz(1, 60); if (!calm) for (let i = 0; i < 4; i++) setTimeout(() => { scene.burst([(Math.random() - 0.5) * 7, 1.5, (Math.random() - 0.5) * 7], 55, ['#ffc257', '#ff4f7b', '#2fd0c0', '#fff1dc'], 11); wake() }, i * 260)
+  if (!quiet) { S.fanfare(); S.buzz(1, 60) } if (!calm && !quiet) for (let i = 0; i < 4; i++) setTimeout(() => { scene.burst([(Math.random() - 0.5) * 7, 1.5, (Math.random() - 0.5) * 7], 55, ['#ffc257', '#ff4f7b', '#2fd0c0', '#fff1dc'], 11); wake() }, i * 260)
   const head = solo ? `${tot} ${unit(tot)}` : tie ? `${w.map(i => nameOf(g.names, i)).join(' and ')} tie` : `${nameOf(g.names, w[0])} wins`
   card(`<h1>${esc(head)}</h1>${solo ? '' : `<div class="big">${tot}</div><p>${unit(tot)}</p>`}<p class="say">${line}</p>${solo && best ? `<p>Best with these dice: ${G.shown(g, best.points, me.mode)} by ${esc(best.name)}</p>` : board(G.standings(g), -1)}
-    ${tie ? '<button class="main" data-do="off">Roll it off</button><button class="second" data-do="again">Play again</button>' : '<button class="main" data-do="again">Play again</button>'}<button class="second" data-do="setup">Change players or dice</button>`, 'over', () => leave())
+    ${room && room.chair() !== me.phone ? `<p class="say">${esc(phoneName(room.chair()))} can start the next game.</p><button class="second" data-do="quit">Leave the room</button>` : `${tie ? '<button class="main" data-do="off">Roll it off</button><button class="second" data-do="again">Play again</button>' : '<button class="main" data-do="again">Play again</button>'}<button class="second" data-do="${room ? 'lobby' : 'setup'}">Change players or dice</button>`}`, 'over', () => { if (!room) leave() }, quiet); open.line = line
 }
 
 const how = `<h1>How to play</h1><ol><li>Roll all the dice.</li><li>Keep at least one, or as many as you like. What you keep stays kept once you roll again.</li><li>Roll the rest and keep going until no dice are left.</li><li>A die on its highest number is a <b>bitch</b> and costs nothing. Any other costs what it is short of that: a 4 on a six-sided die is 2 points.</li><li>Pass the phone. The fewest points win.</li></ol><p>The crown is the 6 of the Bitches die. On a 4-sided die the number at the top corner counts.</p><p>Roll by tapping, by holding the button to rattle, by dragging and flicking the dice, or by shaking the phone.</p><p>Made for fun, and not by the makers of the boxed game (Glue Bunny Games).</p>`
@@ -304,17 +332,17 @@ function menu() {
   card(`<h1>Menu</h1>${g && g.names.length > 1 && g.rows.some(r => Object.keys(r.points).length) ? board(ranks(), G.current(g)) : ''}
     <div class="seg" role="group" aria-label="How points are shown"><button data-mode="low" aria-pressed="${me.mode === 'low'}">Points missed, fewest win</button><button data-mode="high" aria-pressed="${me.mode === 'high'}">Dice added up, most win</button></div>
     ${sw('sound', 'Sound')}${sw('buzz', 'Vibration')}${sw('shake', 'Shake the phone to roll')}
-    <button class="switch" data-do="how"><span>How to play</span></button><button class="switch" data-do="leave"><span>Change players or dice<small>This game is kept, you can go on with it</small></span></button><button class="main" data-do="shut">Back to the game</button>`, 'menu', shut)
+    <button class="switch" data-do="how"><span>How to play</span></button>${room ? `<button class="switch" data-do="invite"><span>Room ${room.S.code}<small>Show the code, so others can watch and join the next game</small></span></button><button class="switch" data-do="quit"><span>Leave the room</span></button>` : '<button class="switch" data-do="leave"><span>Change players or dice<small>This game is kept, you can go on with it</small></span></button>'}<button class="main" data-do="shut">Back to the game</button>`, 'menu', shut)
 }
 function cards() {
   $('card').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; S.wake()
     if (b.dataset.sw) { const k = b.dataset.sw; me[k] = !me[k]; b.setAttribute('aria-checked', me[k]); apply(); save(); if (k === 'buzz') S.buzz(0.7, 25); if (k === 'sound') S.put(); return }
     if (b.dataset.mode) { me.mode = b.dataset.mode; save(); const y = $('card').scrollTop; menu(); $('card').scrollTop = y; return }
-    ({ next: nextTurn, shut, menu, how: () => help('menu'), leave, setup: leave, again: () => { shut(); play(g.names, g.dice, g.rounds) }, off: () => { G.rollOff(g); save(); nextTurn() } })[b.dataset.do]?.()
+    ({ next: nextTurn, shut, menu, how: () => help('menu'), leave, setup: leave, again: () => { if (room) { shut(); room.again(); mirror() } else { shut(); play(g.names, g.dice, g.rounds) } }, off: () => { G.rollOff(g); if (room) room.S.stand = null; commit(null); nextTurn() }, ...roomDoes })[b.dataset.do]?.()
   })
-  $('veil').addEventListener('click', e => { if (e.target === $('veil') && open && ['menu', 'how'].includes(open.name)) open.close() })
-  $('menuBtn').addEventListener('click', () => { if (phase !== 'hand' && phase !== 'rolling') menu() })
+  $('veil').addEventListener('click', e => { if (e.target === $('veil') && open && ['menu', 'how', 'invite', 'join'].includes(open.name)) open.close() })
+  $('menuBtn').addEventListener('click', () => { if (!mine() || (phase !== 'hand' && phase !== 'rolling')) menu() })
 }
 const apply = () => { S.on.sound = me.sound; S.on.buzz = me.buzz }
 
@@ -347,9 +375,11 @@ function kinds() {
   $('diceCount').textContent = many(n, 'die', 'dice') + (n >= G.MAX_DICE ? ', the most that fit' : '')
 }
 function foot() {
+  $('several').hidden = !!room; $('toRoom').hidden = !room || !room.S; $('start').hidden = !!room; if (room && room.S) $('toRoom').textContent = `Back to room ${room.S.code}`
+  $('setup').classList.toggle('guest', !!room && !!room.S && room.chair() !== me.phone)
   $('rounds').textContent = me.rounds; document.querySelector('[data-r="-1"]').disabled = me.rounds <= 1; document.querySelector('[data-r="1"]').disabled = me.rounds >= G.MAX_ROUNDS
   $('start').textContent = `Play with ${many(G.count(me.dice), 'die', 'dice')}`
-  const r = $('resume'); r.hidden = !(me.game && !me.game.over); if (!r.hidden) r.querySelector('span').textContent = `${me.game.names[G.current(me.game)]} is up, ${many(G.count(me.game.dice), 'die', 'dice')}`
+  const r = $('resume'); r.hidden = !!room || !(me.game && !me.game.over); if (!r.hidden) r.querySelector('span').textContent = `${me.game.names[G.current(me.game)]} is up, ${many(G.count(me.game.dice), 'die', 'dice')}`
 }
 /** Makes the dice on the table match the numbers below: new ones fall in, spare ones go. */
 function pour(first) {
@@ -381,16 +411,174 @@ function setupTouches() {
   $('addPlayer').addEventListener('click', () => { if (me.names.length >= G.MAX_PLAYERS) return; me.names.push(''); players(); save(); $('players').lastChild.querySelector('input').focus() })
   $('mixPlayers').addEventListener('click', () => { const n = me.names.map((_, i) => nameOf(me.names, i)); for (let i = n.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [n[i], n[j]] = [n[j], n[i]] } me.names = n; players(); save() })
   document.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => { me.rounds = Math.max(1, Math.min(G.MAX_ROUNDS, me.rounds + +b.dataset.r)); foot(); save() }))
+  $('several').addEventListener('click', () => { S.wake(); joinCard() }); $('toRoom').addEventListener('click', () => { S.wake(); settle(); lobby() })
   $('howBtn').addEventListener('click', () => help('shut'))
   $('start').addEventListener('click', () => { S.wake(); document.activeElement && document.activeElement.blur(); play(me.names, me.dice, me.rounds); if (!me.seenHow) help('shut') })
   $('resume').addEventListener('click', () => { S.wake(); g = me.game; toTable(false) })
   $('tops').addEventListener('click', () => { for (const d of g.turn.live) if (!d.keep && G.isTop(d)) keep(d.id, true) })
 }
 
+// ---- several phones: everybody has the whole game; the player whose turn it is rolls on their own phone, the others watch
+const web = !native, PAGE = 'https://lostak.github.io/bitches-dice/', APK = 'https://raw.githubusercontent.com/lostak/powder-report/main/bitches-dice/Bitches.apk'
+const linkTo = code => (web && !/^(localhost|127\.)/.test(location.hostname) ? location.origin + location.pathname : PAGE) + '#' + code
+const phoneName = id => { const p = room.S.phones.find(p => p.id === id); return (p && p.names.find(n => n)) || 'Another phone' }
+/** Which turn of which game this is. The picture is behind when it shows another one. */
+const spot = () => [room.S.gid, g.r, g.p, g.over].join('.')
+const myNames = () => { const l = me.names.map(n => n.trim()).filter(Boolean); return l.length ? l : ['Player'] }
+
+function enter(how) { // how: { host } | { code } | { saved }
+  const relay = new Relay(relayUrl()); film = null; waiting = false; at = ''; noted = 0; shownGame = -1; editing = false
+  room = new Room({ id: me.phone, relay, on: { state: arrived, people, film: showFilm, react: reacted, none: noRoom, save: S => { me.room = { S, t: Date.now() }; save() } } })
+  room.timer = setInterval(() => room && room.tick(), 150)
+  if (how.host) room.host(makeCode(), myNames(), me.dice, me.rounds); else if (how.code) room.join(how.code, myNames()); else if (!room.resume(how.saved)) { out(); return false }
+  if (web && navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {})
+  try { if (web && window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) DeviceMotionEvent.requestPermission().catch(() => {}) } catch { /* only iPhones ask */ }
+  return true
+}
+const relayUrl = () => { try { return localStorage.getItem('bitches.relay') || undefined } catch { return undefined } } // tests bring a relay of their own
+function out() { if (!room) return; clearInterval(room.timer); room.leave(); room = null; film = camera = null; waiting = false; me.room = null; g = null; save() }
+function quit() { out(); shut(); setup() }
+function noRoom(why) {
+  if (why === 'update') { if (!noRoom.said) { noRoom.said = true; pop('Update needed') } return }
+  const code = room.code; out(); if (why === 'twin') { me.phone = newId(); save(); if (enter({ code })) joining(code); return }
+  if (mode === 'play') setup(); else foot()
+  joinCard({ none: `No room ${code} right now. Check the code, and that the phone it is from still has the game open.`, line: 'No connection. Check the internet on this phone and try again.', full: `Room ${code} is full: ${G.MAX_PLAYERS} players is the most.`, out: `You were taken out of room ${code}.` }[why], why === 'out' ? '' : code)
+}
+/** Back from the setup to the room: the names of this phone, and from the first phone also the dice, go to everybody. */
+function settle() {
+  editing = false; if (!room || !room.S || room.S.on !== 'lobby') return
+  me.names = myNames(); save(); room.rename(me.names)
+  const S = room.S; if (room.chair() === me.phone && (S.rounds !== me.rounds || ORDER.some(k => S.dice[k] !== me.dice[k]))) room.settle(me.dice, me.rounds)
+}
+let editing = false
+function edit() { if (room.chair() === me.phone) { me.dice = { ...room.S.dice }; me.rounds = room.S.rounds } editing = true; shut(); players(); kinds(); presets(); foot(); pour() }
+
+// the table on this phone follows the game
+function arrived() {
+  if (room.S.on === 'play') editing = false
+  if (room.S.on === 'lobby') { film = null; waiting = false; if (mode === 'play') { g = null; $('veil').hidden = true; open = null; setup() } if (editing) foot(); else lobby(); return }
+  mirror()
+}
+function mirror(broken) {
+  if (!room || !room.S || !room.S.g || room.S.on !== 'play') return
+  const next = room.S.g, busy = phase === 'hand' || (phase === 'rolling' && table.rolling)
+  if (busy && mode === 'play') { if (next === g) return; table.rolling = false; table.hand = null; table.clear(); grip = null; camera = null; phase = 'ready'; at = '' } // somebody took this turn over
+  const was = g, note = room.S.note, now = [room.S.gid, next.r, next.p, next.over].join('.'), newGame = mode !== 'play' || at.split('.')[0] !== String(room.S.gid)
+  if (film && at) { waiting = true; return } // first the dice come to rest here too
+  waiting = false
+  if (at !== now) {
+    const told = !newGame && note && note.k > noted; if (at && !newGame && !next.over && open && open.name === 'next' && !told) { g = next; return } // my own result is still on the screen
+    g = next; noted = note ? note.k : 0
+    const line = note ? `${many(note.tops, 'bitch', 'bitches')} in ${many(note.rolls, 'roll')}.` : '', over = () => finale(note ? `${esc(nameOf(g.names, note.who))}: ${line}` : '', newGame)
+    if (newGame || !at) { const fresh = newGame && shownGame !== room.S.gid; shownGame = room.S.gid; at = now; toTable(false); if (g.over) over(); else if (fresh && mine() && !g.turn.rolls) yourTurn(); if (!me.seenHow && !open) help('shut'); return }
+    at = now; if (g.over) return over()
+    if (open && !['menu', 'how', 'invite'].includes(open.name)) shut()
+    phase = g.turn.live ? 'choose' : 'ready'; look(phase === 'choose' ? FLATLY : ANGLE); tableFor(); show(); frame()
+    if (told && mine()) { yourTurn(); if (!open) result(note, line, `${esc(nameOf(g.names, G.current(g)))}, your turn`) } else if (told) say(`${nameOf(g.names, note.who)}: ${G.shown(g, note.points, me.mode)} ${unit(note.points)}`)
+    return
+  }
+  g = next; const T = g.turn; if (!T || was === g) return show()
+  if (!T.live) { phase = 'ready'; look(ANGLE); if (broken) tableFor(); else { shelve(); for (const d of G.left(g)) { const o = scene.dice.get(d.id); o.glowTo = o.dimTo = 0; o.shelf = undefined } } } // picked up: the film follows
+  else if (phase !== 'choose' || !was.turn || was.turn.rolls !== T.rolls || !was.turn.live) { // came to rest
+    phase = 'choose'; const lay = getLay() || {}
+    for (const d of T.live) {
+      const o = scene.dice.get(d.id), l = lay[d.id], ok = l && read(d.kind, l.q).value === d.value
+      o.rest = { p: ok ? l.p.slice() : [o.p[0], KINDS[d.kind].inr * o.size, o.p[2]], q: ok ? l.q.slice() : showing(d.kind, d.value) }; o.glowTo = G.isTop(d) ? 1 : 0; o.dimTo = 0; o.shelf = undefined
+      if (!d.keep) fly(o, o.rest.p.slice(), o.rest.q.slice(), 1, 0.12, 0)
+    }
+    cheer(T.live.filter(G.isTop)); look(FLATLY); shelve()
+  } else { const old = new Map(was.turn.live.map(d => [d.id, d.keep])); for (const d of T.live) if (old.get(d.id) !== d.keep) moved(d.id); shelve() }
+  show(); wake()
+}
+function yourTurn() { S.buzz(1, 120); S.chime(3) }
+function noteOf(r) { room.S.note = { k: (noted = (room.S.note ? room.S.note.k : 0) + 1), who: r.who, points: r.points, tops: r.tops, rolls: r.rolls } }
+
+// this phone throws: film it for the others
+function shoot() { camera = null; if (!room || room.S.phones.length < 2) return; const k = room.rollKey(g); camera = new Camera(G.pile(g.dice).map(d => d.id), pieceLength(room.S.phones.length), m => { if (room && room.S.g && room.rollKey(room.S.g) === k) room.film(m) }) }
+function showFilm(m) {
+  if (!g || room.S.on !== 'play' || mine() || m.k !== room.rollKey(room.S.g)) return
+  if (open && open.name === 'next') { shut(); at = '' }
+  if (at !== [room.S.gid, room.S.g.r, room.S.g.p, room.S.g.over].join('.')) { film = null; at = ''; mirror() }
+  if (!film || film.key !== m.k) { if (m.end && m.i) return; film = new Film(G.pile(g.dice).map(d => d.id)); film.key = m.k; film.next = 0; phase = 'rolling'; look(ANGLE); show() }
+  film.add(m); wake()
+}
+
+// what stands under the table on a phone that watches
+let told = '', toldT = 0
+function say(t) { told = t; clearTimeout(toldT); toldT = setTimeout(() => { told = ''; if (mode === 'play') show() }, 4500); show() }
+function watchBar(i) {
+  const n = nameOf(g.names, i), o = room.owner(), here = room.live(o), roll = $('roll')
+  roll.hidden = true; $('react').hidden = false
+  $('hint').textContent = !room.up ? 'The game goes on here as soon as the line is back.' : !here ? `${n}’s phone is out of reach.${room.canStand() ? '' : ` ${phoneName(room.chair())} can roll for ${n}.`}` : told || (phase === 'rolling' ? `${n} is rolling.` : phase === 'choose' ? `${n} is choosing what to keep.` : `${n} is up.`)
+  if (room.canStand()) { roll.hidden = false; roll.disabled = false; roll.textContent = `Roll for ${n}`; $('react').hidden = true }
+}
+function takeOver() { if (!room || !room.standIn()) return false; film = null; waiting = false; at = ''; mirror(); return true }
+function people() {
+  if (!room) return
+  if (open && open.name === 'lobby') lobby(); else if (open && open.name === 'over' && room.S && room.S.g) finale(open.line, true)
+  if (mode === 'play') show(); else if (mode === 'setup') foot()
+}
+let lastReact = 0
+function react(k) { const t = performance.now(); if (!room || t - lastReact < 500) return; lastReact = t; room.react(k); bubble(REACTIONS[k], ''); S.buzz(0.3, 10) }
+function reacted(name, k) { if (mode === 'play') bubble(REACTIONS[k], name) }
+function bubble(face, name) { const b = document.createElement('div'); b.className = 'bubble'; b.style.left = 12 + Math.random() * 64 + '%'; b.textContent = face; if (name) { const s = document.createElement('small'); s.textContent = name; b.append(s) } $('bubbles').append(b); setTimeout(() => b.remove(), 2300); while ($('bubbles').children.length > 12) $('bubbles').firstChild.remove() }
+
+// cards: joining, and the room before the game
+const qr = text => { const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`; return `<svg class="qr" viewBox="-2 -2 ${n + 4} ${n + 4}" role="img" aria-label="QR code to join this room"><path fill="#fff1dc" d="M-2-2h${n + 4}v${n + 4}h-${n + 4}z"/><path fill="#12060d" shape-rendering="crispEdges" d="${d}"/></svg>` }
+const field = (n, i, l) => `<li><i class="dot" style="--c:${color(i)}"></i><input data-n="${i}" value="${esc(n)}" placeholder="${i ? 'Another player' : 'Your name'}" aria-label="Name of player ${i + 1} on this phone" maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false">${l > 1 ? `<button class="x" data-do="lessName" data-x="${i}" aria-label="Remove ${esc(n || 'this player')}">×</button>` : ''}</li>`
+function joinCard(why = '', code = '') {
+  if (!open || open.name !== 'join') { me.names = me.names.filter(n => n.trim()); if (!me.names.length) me.names = [''] }
+  const go = code && !why
+  card(`<h1>Several phones</h1><p>Everybody rolls on their own phone and sees the same dice.</p><p class="bad" role="alert"${why ? '' : ' hidden'}>${esc(why)}</p>
+    <h2>Playing on this phone</h2><ul class="fields">${me.names.map((n, i, l) => field(n, i, l.length)).join('')}</ul><button class="plain" data-do="moreName"${me.names.length >= G.MAX_PLAYERS ? ' hidden' : ''}>Add another player here</button>
+    ${go ? '' : '<button class="main" data-do="host">Start a room</button><p class="or">or join one</p>'}
+    <div class="codeRow"><input id="code" value="${esc(code)}" placeholder="Code" aria-label="Code of the room" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"><button class="${go ? 'main' : 'second'}" data-do="join">Join</button></div>
+    ${web && /Android/.test(navigator.userAgent) ? `<p class="small">Have the app? <a href="intent://join/${esc(code)}#Intent;scheme=bitches;package=com.lostak.bitches;S.browser_fallback_url=${encodeURIComponent(APK)};end">Open it there</a>.</p>` : ''}`, 'join', () => { shut(); players() }, !!open && open.name === 'join')
+}
+function joining(code) { card(`<h1>Room ${code}</h1><p class="say" role="status">Joining…</p><button class="second" data-do="quit">Cancel</button>`, 'joining', quit) }
+function lobby() {
+  const S = room && room.S; if (!S) return; if (S.on === 'play') { shut(); at = ''; return mirror() }
+  const lead = room.chair() === me.phone, n = room.names().length, top = open && open.name === 'lobby' ? $('card').scrollTop : 0; let i = 0
+  card(`<h1>Room <span class="code">${S.code}</span></h1>${qr(linkTo(S.code))}<p class="mid">Scan this with the other phones, or type the code in the app.</p><button class="second" data-do="share">Send the link</button>
+    <h2>${many(n, 'player')}</h2><ul class="people">${S.phones.map(p => `<li class="${room.live(p.id) ? '' : 'off'}"><span>${p.names.map(x => `<b><i class="dot" style="--c:${color(i++)}"></i>${esc(x || 'Player ' + i)}</b>`).join('')}</span><small>${p.id === me.phone ? 'This phone' : room.live(p.id) ? '' : 'Away'}</small>${lead && p.id !== me.phone ? `<button class="x" data-do="kick" data-id="${p.id}" aria-label="Take ${esc(p.names[0] || 'this phone')} out">×</button>` : ''}</li>`).join('')}</ul>
+    <p>${many(G.count(S.dice), 'die', 'dice')}, ${many(S.rounds, 'round')}.${room.up ? '' : ' No connection, trying again.'}</p>
+    ${lead ? `<button class="main stick" data-do="begin"${n < 2 || S.phones.length < 2 ? ' disabled' : ''}>${S.phones.length < 2 ? 'Waiting for others' : `Play with ${n}`}</button><button class="second" data-do="edit">Change dice or names</button>` : `<p class="say" role="status">${esc(phoneName(room.chair()))} starts the game.</p><button class="second" data-do="edit">Change the names here</button>`}
+    <button class="plain mid" data-do="quit">Leave the room</button>`, 'lobby', edit, !!top || (open && open.name === 'lobby'))
+  $('card').scrollTop = top
+}
+function invite() { card(`<h1>Room <span class="code">${room.S.code}</span></h1>${qr(linkTo(room.S.code))}<p class="mid">Whoever joins now can watch, and plays from the next game on.</p><button class="second" data-do="share">Send the link</button><button class="main" data-do="shut">Back to the game</button>`, 'invite', shut) }
+async function share() {
+  const code = room.S.code, text = `Bitches, the dice game: join my room ${code}`, url = linkTo(code)
+  if (native && native.share) return native.share(`${text}\n${url}`)
+  try { if (navigator.share) return await navigator.share({ text, url }); await navigator.clipboard.writeText(url); pop('Link copied') } catch { /* closed again */ }
+}
+const readNames = () => { const l = [...$('card').querySelectorAll('[data-n]')]; if (l.length) { me.names = l.map(x => x.value.slice(0, 24)); save() } }
+const named = () => { readNames(); const l = me.names.map(n => n.trim()).filter(Boolean); if (l.length) { me.names = l; save(); return true } const f = $('card').querySelector('[data-n]'); f.focus(); f.placeholder = 'Type your name first'; return false }
+const roomDoes = {
+  host: () => { if (named() && enter({ host: true })) lobby() },
+  join: () => { const f = $('code'), c = readCode(f.value); if (!c) { f.focus(); const w = $('card').querySelector('.bad'); w.hidden = false; w.textContent = 'The code is five letters, on the phone that started the room.'; return } if (named()) { f.blur(); if (enter({ code: c })) joining(c) } },
+  moreName: () => { readNames(); me.names.push(''); joinCard('', $('code').value); $('card').querySelector('.fields').lastChild.querySelector('input').focus() },
+  begin: () => { if (room.start()) mirror() }, quit, share, invite, lobby: () => { film = null; room.lobby(); g = null; arrived() },
+  edit,
+}
+function linkCode(code) { code = readCode(code); if (!code) return; if (room && room.S && room.S.code === code) return; if (room) { out(); if (mode === 'play') setup() } joinCard('', code) }
+window.appJoin = linkCode
+function roomStart() {
+  $('react').innerHTML = REACTIONS.map((f, i) => `<button data-k="${i}" aria-label="Send ${['applause', 'laughing', 'a shock', 'a beer'][i]}">${f}</button>`).join('')
+  $('react').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { S.wake(); react(+b.dataset.k) } })
+  $('card').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.do === 'kick') room.remove(b.dataset.id), lobby(); if (b.dataset.do === 'lessName') { readNames(); me.names.splice(+b.dataset.x, 1); save(); joinCard('', $('code').value) } })
+  $('card').addEventListener('input', e => { if (e.target.dataset.n !== undefined) readNames() })
+  $('card').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') roomDoes.join() })
+  const asked = readCode(native && native.joinCode ? native.joinCode() : location.hash.slice(1)), old = me.room
+  addEventListener('hashchange', () => linkCode(location.hash.slice(1)))
+  if (web && asked) history.replaceState(null, '', location.pathname + location.search)
+  if (old && old.S && Date.now() - old.t < 6 * 3600e3 && (!asked || old.S.code === asked)) { if (enter({ saved: old.S })) setTimeout(() => room && (room.S.on === 'play' ? mirror() : lobby())) } else if (asked) { me.room = null; setTimeout(() => linkCode(asked)) }
+}
+
 /** Android's Back: true when it was used up here. */
 window.appBack = () => {
-  if (open) { if (open.name === 'over') leave(); else if (open.name !== 'next') open.close(); return true }
-  if (mode === 'play') { if (phase !== 'hand' && phase !== 'rolling') menu(); return true }
+  if (open) { if (open.name === 'over') { if (!room) leave() } else if (open.name !== 'next') open.close(); return true }
+  if (mode === 'play') { if (!mine() || (phase !== 'hand' && phase !== 'rolling')) menu(); return true }
   return false
 }
 window.appInsets = () => { if (scene) { frame(); wake() } }
@@ -402,15 +590,16 @@ async function start() {
     await Promise.all([ready(), document.fonts.load('40px Shrikhand', 'Bitches 0123456789'), document.fonts.load('16px Figtree')])
     table = new Table(); scene = new Scene($('c'), { lite: (navigator.hardwareConcurrency || 8) < 6 })
     let felt = 0
-    table.onHit = (what, s, size, x) => { if (mode === 'setup' && felt++ < 40) return; S.hit(what, s * (table.hand ? 0.55 : 1), size, x); if (s > 0.16) S.buzz(s * 0.8) }
+    table.onHit = (what, s, size, x) => { if (camera) camera.hit(what, s * (table.hand ? 0.55 : 1), size, x); if (mode === 'setup' && felt++ < 40) return; S.hit(what, s * (table.hand ? 0.55 : 1), size, x); if (s > 0.16) S.buzz(s * 0.8) }
     table.onSettled = v => { if (mode === 'play' && phase === 'rolling') settled(v) }
     addEventListener('resize', resize); touches(); shaking(); cards(); setupTouches()
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { S.sleep(); if (phase === 'hand') letGo() } else { S.wake(); wake() } })
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { S.sleep(); if (phase === 'hand') letGo(); if (room) room.sleep() } else { S.wake(); wake(); if (room) room.awake() } })
     $('c').addEventListener('webglcontextlost', () => { save(); location.reload() })
     scene.size(innerWidth, innerHeight, Math.min(devicePixelRatio || 1, 2))
-    if (me.game && !me.game.over && sessionStorage.getItem('playing')) { g = me.game; toTable(true) } else setup()
-    addEventListener('pagehide', () => { try { sessionStorage.setItem('playing', mode === 'play' ? '1' : '') } catch { /* none */ } })
-    window.__app = { get g() { return g }, get phase() { return phase }, get mode() { return mode }, me, scene, table, keep, pickUp, letGo, advance }
+    roomStart()
+    if (room) setup(); else if (me.game && !me.game.over && sessionStorage.getItem('playing')) { g = me.game; toTable(true) } else setup()
+    addEventListener('pagehide', () => { try { sessionStorage.setItem('playing', mode === 'play' && !room ? '1' : '') } catch { /* none */ } })
+    window.__app = { get room() { return room }, get film() { return film }, get open() { return open }, get g() { return g }, get phase() { return phase }, get mode() { return mode }, me, scene, table, keep, pickUp, letGo, advance }
   } catch (e) {
     console.error(e); $('fail').hidden = false; $('fail').textContent = 'The 3D table could not start on this device. Update “Android System WebView” in the Play Store and open the app again.'
   }
