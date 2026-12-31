@@ -34,7 +34,7 @@ const { chromium, webkit } = require('playwright'), assert = require('assert'), 
   const roll = async (p, others) => {
     const r = p.locator('#roll'); await until(p, () => !__app.room.mine() || (!__app.open && !document.getElementById('roll').disabled)); await p.waitForTimeout(120); const x = await r.boundingBox(), n0 = await p.evaluate(() => __app.g.turn.rolls)
     await p.mouse.move(x.x + 40, x.y + 20); await p.mouse.down(); await p.waitForTimeout(500); await p.mouse.up()
-    let saw = null; if (others) { await until(others[0], () => __app.film && __app.film.t > 0.7); if (others.shoot) await shot(others[0], 'watching'); saw = await others[0].evaluate(() => [...__app.scene.dice.values()].map(o => o.p[1])); assert.ok(saw.some(y => y > 1.2), 'dice in the air on the other phone too'); assert.ok(!await others[0].locator('#roll').isVisible()) }
+    if (others) { await until(others[0], () => __app.film && [...__app.scene.dice.values()].some(o => o.p[2] > -7 && o.p[1] > 1.2)) /* in the air on the other phone too */; if (others.shoot) await shot(others[0], 'watching'); assert.ok(!await others[0].locator('#roll').isVisible()) }
     await until(p, n => __app.phase === 'choose' && __app.g.turn.rolls > n, n0)
     if (others) for (const o of others) { await until(o, n => __app.phase === 'choose' && !__app.film && __app.g.turn.rolls > n, n0); await o.waitForTimeout(700) }
     if (others) { // the picture itself: every die lies on the same number in the same place
