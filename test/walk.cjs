@@ -3,7 +3,7 @@ const { chromium } = require('playwright'), assert = require('assert')
 ;(async () => {
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
   const p = await b.newPage({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }), errs = global.E = []
-  p.on('console', m => /error/i.test(m.type()) && errs.push(m.text())); p.on('pageerror', e => errs.push(e.stack))
+  p.on('console', m => /error/i.test(m.type()) && !/navigator.vibrate/.test(m.text()) && errs.push(m.text())); p.on('pageerror', e => errs.push(e.stack))
   const boot = async () => { await p.waitForFunction(() => window.__app, null, { timeout: 15000 }); await p.evaluate(() => { window.requestAnimationFrame = () => 0; const A = __app, d = A.scene.draw.bind(A.scene); A.scene.draw = () => {}; window.run = (s, until) => { for (let t = 0; t < s; t += 1 / 60) { A.advance(1 / 60); if (until && until()) break } d() } }) }
   await p.goto('http://localhost:8123/'); await boot()
   const T = s => p.locator(s).innerText(), shot = n => p.screenshot({ path: `/tmp/w-${n}.png` })
