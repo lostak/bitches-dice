@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bitches</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#12060d">
+<meta name="description" content="Roll real 3D dice with friends, on one phone or on several. Keep at least one, roll the rest, fewest points win.">
+<meta property="og:title" content="Bitches, the dice game"><meta property="og:description" content="Roll real 3D dice together, everybody on their own phone.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236d1238'/%3E%3Cpath d='M8 22 6 10l6 5 4-8 4 8 6-5-2 12z' fill='%23ffc257'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<canvas id="c" aria-label="The table with the dice"></canvas>
+<div id="names" aria-label="Dice on the table"></div>
+<div id="bubbles" aria-hidden="true"></div>
+<div id="pop" aria-live="polite"></div>
+
+<header id="hud" hidden>
+  <div class="who"><i id="dot"></i><div><b id="name"></b><span id="sub"></span></div></div>
+  <div class="sum"><b id="sum">0</b><span id="unit">points</span></div>
+  <button id="menuBtn" class="round" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</header>
+
+<footer id="bar" hidden>
+  <p id="hint" aria-live="polite"></p>
+  <div class="row"><button id="tops" class="second" hidden></button><button id="roll" class="main">Roll</button></div>
+  <div id="react" hidden></div>
+</footer>
+
+<main id="setup" hidden>
+  <div class="scroll">
+    <button id="resume" class="resume" hidden><b>Go on with the game</b><span></span></button>
+    <section><h2>Who’s playing</h2><ul id="players"></ul><div class="row left"><button id="addPlayer" class="second">Add player</button><button id="mixPlayers" class="plain">Shuffle the order</button></div></section>
+    <section><div class="head"><h2>The dice</h2><output id="diceCount"></output></div><div id="presets" class="chips" role="group" aria-label="Ready-made piles"></div><ul id="kinds"></ul></section>
+    <section><div class="head"><h2>Rounds</h2><div class="step"><button data-r="-1" aria-label="One round less">−</button><output id="rounds"></output><button data-r="1" aria-label="One round more">+</button></div></div>
+    <button id="howBtn" class="plain">How to play</button></section>
+  </div>
+  <div class="foot"><button id="several" class="second">Several phones</button><button id="start" class="main"></button><button id="toRoom" class="main" hidden></button></div>
+</main>
+
+<div id="veil" class="veil" hidden><div class="card" role="dialog" aria-modal="true" id="card"></div></div>
+<div id="fail" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+{
+  "name": "bitches-dice",
+  "version": "1.1.0",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node build.mjs",
+    "pages": "node build.mjs && rm -rf docs && cp -r www docs",
+    "phones": "node test/phones.cjs",
+    "fair": "node test/fair.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource/shrikhand": "^6.0.0",
+    "@supabase/realtime-js": "^2.121.0",
+    "qrcode-generator": "^2.0.4",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "ws": "^8.23.4"
+  },
+  "type": "module",
+  "private": "true"
+}

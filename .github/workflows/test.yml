@@ -1,0 +1,20 @@
+name: Test
+on: { push: { branches: ['claude/**'] }, pull_request: { branches: [main] } }
+permissions: { contents: read }
+concurrency: { group: '${{ github.head_ref || github.ref_name }}', cancel-in-progress: true }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm i --no-save playwright@1 && npx playwright install --with-deps chromium webkit
+      - run: npm test
+      - name: the published page is the one built from this source
+        run: npm run build && diff -r www docs
+      - run: (node test/serve.mjs & node test/relay.mjs &) && sleep 1 && mkdir -p out && WEBKIT=1 node test/phones.cjs out && node test/walk.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: out, if-no-files-found: ignore }
